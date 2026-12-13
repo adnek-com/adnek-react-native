@@ -72,6 +72,57 @@ describe('events', () => {
     expect(f.requests[0]?.headers).toEqual({ 'content-type': 'application/json' });
   });
 
+  test('on the web sends use keepalive, so the send when the tab is hidden survives it; natively not', async () => {
+    Platform.OS = 'web';
+    const f = fakeFetch();
+    const c = client({ deps: { fetch: f.fetch } });
+    c.trackEvent('x');
+    await c.flush();
+    Platform.OS = 'android';
+    const g = fakeFetch();
+    const d = client({ deps: { fetch: g.fetch } });
+    d.trackEvent('x');
+    await d.flush();
+    expect([f.requests[0]?.keepalive, g.requests[0]?.keepalive]).toEqual([true, undefined]);
+  });
+
+  test('the same screen again within a second is one view (React StrictMode mounts twice)', async () => {
+    const c0 = clock();
+    const f = fakeFetch();
+    const c = client({
+      storage: new MemoryStorage({ 'adnek.version': '2.4.1' }),
+      deps: { fetch: f.fetch, now: c0.now },
+    });
+    c.trackScreen('Home');
+    c.trackScreen('Home');
+    c0.advance(1000);
+    c.trackScreen('Home');
+    await c.flush();
+    expect(sent(f).map((e) => e.title)).toEqual(['Home', 'Home']);
+  });
+
+  test('odd argument types never throw and are coerced', async () => {
+    const f = fakeFetch();
+    const c = client({ storage: new MemoryStorage({ 'adnek.version': '2.4.1' }), deps: { fetch: f.fetch } });
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    c.trackScreen('Item', { path: 42 as never });
+    c.trackSearch('mug', { category: 12 as never });
+    c.trackProductView({ sku: 'A', name: 5 as never, category: true as never });
+    c.trackEvent('props', { props: { circular, big: { n: 1n }, ok: { a: 1 } } });
+    const throwing = {
+      get props(): never {
+        throw new Error('getter');
+      },
+    };
+    expect(() => Adnek.trackEvent('x', throwing as never)).not.toThrow();
+    await c.flush();
+    expect(sent(f).map((e) => e.url ?? '')[0]).toBe('app://com.example.shop/42');
+    expect(sent(f)[1]?.props).toMatchObject({ search_cat: '12' });
+    expect(sent(f)[2]?.items).toEqual([{ sku: 'A', name: '5', category: 'true' }]);
+    expect(sent(f)[3]?.props).toEqual({ ok: '{"a":1}' });
+  });
+
   test('every event has a random UUID v4 eid, stored with it and unchanged on retries', async () => {
     const storage = new MemoryStorage({ 'adnek.version': '2.4.1' });
     const f = fakeFetch((_, n) => (n === 0 ? new Error('timeout') : res(202)));
@@ -540,6 +591,15 @@ describe('captureErrors', () => {
     expect(options).toBeUndefined();
   });
 
+  test('a fatal error while a launch link is awaited is still written before reportFatal resolves', async () => {
+    const storage = new MemoryStorage({ 'adnek.version': '2.4.1' });
+    const c = client({ storage, deps: { linkWait: 60_000 } });
+    c.trackDeepLink(new Promise<string>(() => {}));
+    c.trackScreen('Home'); // held for the link
+    await c.reportFatal(new Error('crash'));
+    expect(storage.queue().map((e) => e.type)).toEqual(['exception']);
+  });
+
   test('reportFatal resolves once the fatal exception is written to the queue', async () => {
     const f = fakeFetch();
     const storage = new MemoryStorage({ 'adnek.version': '2.4.1' });
@@ -604,6 +664,12 @@ describe('init and robustness', () => {
     await expect(c.flush()).resolves.toBeUndefined();
   });
 
+  test('Expo Go without appVersion in the config warns', async () => {
+    const c = client({ deps: { context: { ...ctx, expoGo: true, version: '' } } });
+    await c.ready;
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('Expo Go'));
+  });
+
   test('no app id: warns and tracks nothing', async () => {
     const f = fakeFetch();
     const c = client({ deps: { fetch: f.fetch, context: { ...ctx, appId: '' } } });
@@ -626,6 +692,68 @@ describe('init and robustness', () => {
     expect(
       vi.mocked(console.log).mock.calls.some(([m]) => String(m).includes('dry run: {"site":7,"type":"event"')),
     ).toBe(true);
+  });
+
+  test('a dry run writes nothing to storage: no version marker, install id or opt-out', async () => {
+    const storage = new MemoryStorage();
+    const c = client({ storage, config: { dryRun: true } });
+    c.setConsent(true);
+    c.setOptOut(true);
+    c.setOptOut(false);
+    c.trackEvent('x');
+    await c.flush();
+    await tick();
+    await c.dispose();
+    expect(storage.writes).toBe(0);
+    expect([...storage.data.keys()]).toEqual([]);
+  });
+
+  test('the storage option is used (other bundlers, e.g. a localStorage adapter): an opt-out is kept', async () => {
+    const storage = new MemoryStorage();
+    await Adnek.init({ endpoint: 'https://a.example.com', siteId: 7, appId: 'shop', appVersion: '1', storage });
+    Adnek.setOptOut(true);
+    await tick();
+    expect(storage.data.get('adnek.optout')).toBe('true');
+    await Adnek.init(undefined as never); // disposes it
+  });
+
+  test('a re-init (Fast Refresh) reads storage after the old final write, keeps the vid and the launch campaign', async () => {
+    const f = fakeFetch();
+    vi.stubGlobal('fetch', f.fetch);
+    try {
+      const storage = new MemoryStorage({ 'adnek.version': '1' });
+      const write = storage.setItem.bind(storage);
+      storage.setItem = async (k, v) => {
+        await tick(); // a native write takes a while
+        return write(k, v);
+      };
+      const config = { endpoint: 'https://a.example.com', siteId: 7, appId: 'shop', appVersion: '1', storage };
+      const link = 'shop://x?utm_source=reinit';
+      await Adnek.init(config);
+      Adnek.trackDeepLink(Promise.resolve(link));
+      Adnek.trackEvent('before'); // in memory: the queue write is delayed
+      await tick();
+      const ready = Adnek.init(config); // as Fast Refresh does
+      Adnek.trackDeepLink(Promise.resolve(link)); // the app passes the launch link again
+      Adnek.trackScreen('Home');
+      await ready;
+      await tick();
+      Adnek.init(config);
+      Adnek.trackDeepLink(Promise.resolve(link));
+      Adnek.trackScreen('Cart');
+      await tick();
+      await Adnek.flush();
+      const events = sent(f);
+      expect(events.map((e) => [e.name ?? e.title, e.url])).toEqual([
+        ['before', 'app://shop/'],
+        ['Home', 'app://shop/home?utm_source=reinit'],
+        ['Cart', 'app://shop/cart'],
+      ]);
+      expect(new Set(events.map((e) => e.vid)).size).toBe(1);
+    } finally {
+      await Adnek.init(undefined as never);
+      vi.unstubAllGlobals();
+    }
   });
 
   test('a disposed instance ignores its send in flight and never writes its queue again', async () => {

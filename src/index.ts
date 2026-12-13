@@ -9,4 +9,4 @@ export {
   useAdnekExpoRouter,
   useAdnekNavigation,
 } from './navigation';
-export type { AdnekConfig, AdnekItem, AdnekOrder } from './types';
+export type { AdnekConfig, AdnekItem, AdnekOrder, AdnekStorage } from './types';

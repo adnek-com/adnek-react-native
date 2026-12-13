@@ -34,6 +34,28 @@ itself; then set `appId` and `appVersion` in the config, or the SDK warns and, w
 Requires React Native 0.74 or later (Expo SDK 51 or later); promise rejections are captured on Hermes, the default
 engine.
 
+### Web
+
+react-native-web is supported when bundled with Metro (Expo web, `npx expo start --web`): AsyncStorage is then
+loaded as usual and keeps its data in `localStorage`. Other bundlers (webpack, Vite) cannot resolve the SDK's guarded
+`require` calls, so pass a storage yourself, or the queue, consent and opt-out live in memory for the page load only:
+
+```ts
+Adnek.init({
+  endpoint: 'https://analytics.example.com',
+  siteId: 7,
+  appId: 'shop.example.com',
+  storage: {
+    getItem: async (key) => localStorage.getItem(key),
+    setItem: async (key, value) => localStorage.setItem(key, value),
+    removeItem: async (key) => localStorage.removeItem(key),
+  },
+});
+```
+
+Any object with AsyncStorage's `getItem`, `setItem` and `removeItem` works (type `AdnekStorage`). On the web the SDK
+sends with `fetch(…, { keepalive: true })`, so the send when the tab is hidden is not cut off.
+
 In adnek, choose **Add app…** and enter your bundle id / package name (e.g. `com.example.shop`) as the app id. If
 your iOS and Android ids differ, add the second one under Settings › Privacy › Allowed hosts; for a web build add the
 page's host there too.
@@ -61,7 +83,8 @@ and `*.local`, so a dev build can talk to adnek on your machine.
 
 No method ever throws into your app. An invalid config is logged with `console.error` and leaves tracking off; if
 AsyncStorage cannot be used, events are kept in memory for the launch. Calls made before the stored state is loaded
-are kept and sent.
+are kept and sent. A second `init` (Fast Refresh in development) replaces the first; it keeps the launch's visitor id
+and does not apply the launch link's campaign twice.
 
 Events are queued on the device and sent in batches: every 30 seconds, as soon as 20 are waiting, and when the app
 goes to the background or comes back. Each request carries the device time at sending (`sent`), so adnek corrects
@@ -215,7 +238,8 @@ reported, and an error raised while reporting one is not reported, so a failing 
 Limits of 0.1: **native crashes are not captured** (Objective-C/Swift/Java/Kotlin exceptions, signals, ANRs,
 out-of-memory kills): that needs native code, which this package deliberately has none of. Use the
 [iOS](https://github.com/adnek-com/adnek-ios) or [Android](https://github.com/adnek-com/adnek-android) SDK's crash
-capture next to it if you need them. Release stacks point into the bundle (`index.android.bundle:1:12345`); they group
+capture next to it if you need them. A fatal error is stored and sent at the next launch: if the app is not opened again within 24 hours, the
+collector no longer accepts it and the report is lost. Release stacks point into the bundle (`index.android.bundle:1:12345`); they group
 correctly, but symbolication with source maps is not available yet.
 
 ## Consent and GDPR
@@ -273,11 +297,12 @@ ships no privacy manifest and reads no required-reason APIs; AsyncStorage and Ex
 ## Troubleshooting
 
 - **Nothing arrives.** Init with `debug: true` and watch the Metro console (`[adnek]`): every queued event and every
-  response is logged. `dryRun: true` logs events without sending them.
+  response is logged. `dryRun: true` logs events without sending them and writes nothing to storage.
 - **Send now.** `await Adnek.flush()` sends the queue immediately, ignoring a running backoff. After a `429` it still
   waits for the time the server asked for (`Retry-After`, at least 1 second).
-- **Warning "running in Expo Go".** Expo Go reports its own app id (`host.exp.Exponent`) and version: set `appId`
-  and `appVersion` in the config while you test in Expo Go; dev builds and store builds report your own.
+- **Warning "running in Expo Go".** Expo Go reports its own app id (`host.exp.Exponent`), version and build, which the
+  SDK never uses: set `appId` and `appVersion` in the config while you test in Expo Go (without `appId` nothing is
+  tracked); dev builds and store builds report your own.
 - **`console.error` about the endpoint.** It must be an `https://` origin (a path is fine, a query string is not);
   plain `http://` only for local hosts in development. iOS also blocks plain HTTP unless App Transport Security allows it (Expo dev builds allow
   local networking); Android 9+ needs a cleartext exception for the host.

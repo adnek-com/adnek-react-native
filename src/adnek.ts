@@ -41,6 +41,8 @@ export const flushInterval = 30_000;
 export const flushAt = 20;
 /** At most this many exceptions per type and minute are kept. */
 export const maxExceptionsPerMinute = 5;
+/** The same screen tracked again within this many ms is one view (React StrictMode's double mount). */
+export const screenRepeatWindow = 1000;
 
 type Fields = Record<string, unknown>;
 
@@ -59,6 +61,20 @@ export interface Deps {
   linkWait?: number;
   /** Bound on waiting for the stored state at start. */
   storageWait?: number;
+  /** Settles once the previous instance's final queue write is done (re-init); storage is read after it. */
+  after?: Promise<unknown>;
+  /** State shared by all instances of this JS runtime (Fast Refresh re-inits); a fresh one by default. */
+  runtime?: Runtime;
+}
+
+/** What survives a re-init in the same JS runtime (Fast Refresh): one launch keeps one visitor and one campaign. */
+export interface Runtime {
+  /** The per-launch visitor id. */
+  vid?: string;
+  /** Campaign query of the last deep link, waiting for the next screen view. */
+  campaign?: string;
+  /** The launch link already applied: a re-init passing `Linking.getInitialURL()` again does not repeat it. */
+  launchLink?: string;
 }
 
 /** A link, or the promise of one (`Linking.getInitialURL()`). */
@@ -86,14 +102,16 @@ export class AdnekClient {
   private isReady = false;
   private disabled = false;
   private disposed = false;
-  private readonly pending: (() => void)[] = [];
+  // Calls waiting for ready; `urgent` ones (fatal errors) do not wait for launch links.
+  private readonly pending: { f: () => void; urgent: boolean }[] = [];
   private holds = 0; // launch links being awaited: calls wait in `pending` meanwhile
 
   private optOut = false;
   private installId: string | undefined; // set = consent given
   private userId: string | undefined;
   private screenUrl = '';
-  private campaign: string | undefined; // query of the last deep link, for the next screen view
+  private lastScreen: { key: string; ts: number } | undefined;
+  private readonly rt: Runtime;
 
   /**
    * app_install / app_update of this launch. It waits for the first event and takes its URL (with a deep link's
@@ -113,7 +131,9 @@ export class AdnekClient {
     private readonly deps: Deps,
   ) {
     this.now = deps.now ?? Date.now;
-    this.launchVid = randomHex(deps.random);
+    this.rt = deps.runtime ?? {};
+    this.rt.vid ??= randomHex(deps.random);
+    this.launchVid = this.rt.vid;
     this.ready = this.start().catch((e: unknown) => {
       this.disabled = true;
       this.isReady = true;
@@ -126,22 +146,31 @@ export class AdnekClient {
     const { config, deps } = this;
     const ctx = deps.context ?? loadContext(config);
     this.ctx = ctx;
-    if (!ctx.appId) {
-      this.disabled = true;
+    if (ctx.expoGo && (!ctx.appId || !ctx.version)) {
+      warn('running in Expo Go, whose own app id and version are not used: set appId and appVersion in the config');
+    } else if (!ctx.appId) {
       warn('no app id: set appId in the config, or install expo-application or react-native-device-info');
-    } else if (/^host\.exp\.exponent$/i.test(ctx.appId) && !config.appId) {
-      warn(`running in Expo Go, whose app id is ${ctx.appId}: set appId and appVersion in the config`);
+    } else if (!ctx.version) {
+      warn('no app version: set appVersion in the config, or install expo-application');
     }
-    if (!ctx.version) warn('no app version: set appVersion in the config, or install expo-application');
+    if (!ctx.appId) this.disabled = true;
 
     let prev: string | null;
     let stored: string | null = null;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const s = deps.storage;
-      if (!s) throw new Error('AsyncStorage is not available');
-      const [q, optOut, vid, version] = await Promise.race([
+      if (!s) {
+        throw new Error(
+          'AsyncStorage is not available: install @react-native-async-storage/async-storage or pass storage',
+        );
+      }
+      // After a re-init (Fast Refresh) the previous instance's final queue write goes first, or it would be lost.
+      const read = Promise.resolve(deps.after).then(() =>
         Promise.all([s.getItem(EventQueue.key), s.getItem(optOutKey), s.getItem(installIdKey), s.getItem(versionKey)]),
+      );
+      const [q, optOut, vid, version] = await Promise.race([
+        read,
         new Promise<never>((_, reject) => {
           // A storage that never answers must not hold the app's calls (and flush) forever.
           timer = setTimeout(() => reject(new Error('AsyncStorage did not answer')), deps.storageWait ?? 5000);
@@ -173,6 +202,8 @@ export class AdnekClient {
         'content-type': 'application/json',
         ...(Platform.OS === 'web' ? {} : { 'user-agent': userAgent(ctx) }),
       },
+      // The send when the tab is hidden must outlive the page; one request at a time, batches stay under 64 KiB.
+      keepalive: Platform.OS === 'web',
       log: this.log,
       now: this.now,
       random: deps.random,
@@ -270,12 +301,19 @@ export class AdnekClient {
 
   trackScreen(name: string, options?: { path?: string }): void {
     const title = String(name ?? '').trim();
-    const slug = slugPath(options?.path ?? title);
+    const slug = slugPath(String(options?.path ?? title));
     if (!title && !slug) return void warn('trackScreen needs a name');
+    // React StrictMode mounts twice in development: the same screen again within a second is that, not a new view.
+    const key = `${slug}\n${title}`;
+    const t = this.now();
+    if (this.lastScreen?.key === key && t - this.lastScreen.ts < screenRepeatWindow) {
+      return void this.log(`ignored a repeated screen view of ${title || slug}`);
+    }
+    this.lastScreen = { key, ts: t };
     this.track('pageview', () => {
       this.screenUrl = clipBytes(`app://${this.ctx?.appId}/${slug}`, maxUrl);
-      const q = this.campaign; // percent-encoded: length = bytes
-      this.campaign = undefined;
+      const q = this.rt.campaign; // percent-encoded: length = bytes
+      this.rt.campaign = undefined;
       const url = q && utf8Length(this.screenUrl) + q.length + 1 <= maxUrl ? `${this.screenUrl}?${q}` : this.screenUrl;
       return { url, title: clip(title || slug, maxTitle) };
     });
@@ -299,7 +337,7 @@ export class AdnekClient {
   trackSearch(keyword: string, options?: { category?: string; count?: number }): void {
     const k = String(keyword ?? '').trim();
     if (!k) return void warn('trackSearch needs a keyword');
-    const cat = options?.category?.trim();
+    const cat = String(options?.category ?? '').trim();
     const count = options?.count;
     const props: Record<string, string> = { search: clip(k, maxPropValue) };
     if (cat) props.search_cat = clip(cat, maxPropValue);
@@ -381,9 +419,12 @@ export class AdnekClient {
       });
       Promise.race([Promise.resolve(url as PromiseLike<string | null | undefined>), timeout])
         .then((u) => {
+          // A re-init in the same runtime (Fast Refresh) passes the same launch link again: applied once.
+          if (typeof u !== 'string' || u === this.rt.launchLink) return;
+          this.rt.launchLink = u;
           // Set at once, ahead of the calls held meanwhile: they are the ones that should carry it.
-          const q = typeof u === 'string' ? campaignQuery(u, this.log) : undefined;
-          if (q) this.campaign = q;
+          const q = campaignQuery(u, this.log);
+          if (q) this.rt.campaign = q;
         })
         .catch(() => {})
         .finally(() => {
@@ -397,7 +438,7 @@ export class AdnekClient {
     const q = campaignQuery(url, this.log);
     if (q) {
       this.whenReady(() => {
-        this.campaign = q;
+        this.rt.campaign = q;
       });
     }
   }
@@ -430,7 +471,8 @@ export class AdnekClient {
       const message = clip(scrub(errorMessage(error)), maxPropValue);
       const raw = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
       const stack = raw ? clipBytes(scrub(raw), maxStackBytes) : undefined;
-      this.track('exception', () => ({ name: type, props: { message, fatal: fatal ? '1' : '0' }, stack }));
+      const fields = () => ({ name: type, props: { message, fatal: fatal ? '1' : '0' }, stack });
+      this.track('exception', fields, fatal);
       if (fatal) void this.flush();
     } catch (e) {
       warn(`could not track an exception: ${String(e)}`);
@@ -465,25 +507,32 @@ export class AdnekClient {
 
   // --- internals ---
 
-  private whenReady(f: () => void): void {
-    if (this.isReady && this.holds === 0) f();
-    else if (this.pending.length < 1000) this.pending.push(f);
+  /** Runs `f` once ready and no launch link is awaited; `urgent` (a fatal error) does not wait for launch links. */
+  private whenReady(f: () => void, urgent = false): void {
+    if (this.isReady && (urgent || this.holds === 0)) f();
+    else if (urgent || this.pending.length < 1000) this.pending.push({ f, urgent });
   }
 
+  /** Runs the waiting calls in order; while a launch link is awaited only the urgent ones. */
   private drain(): void {
-    if (!this.isReady || this.holds > 0) return;
-    for (const f of this.pending.splice(0)) f();
+    if (!this.isReady) return;
+    const held: typeof this.pending = [];
+    for (const p of this.pending.splice(0)) {
+      if (this.holds === 0 || p.urgent) p.f();
+      else held.push(p);
+    }
+    this.pending.unshift(...held);
   }
 
   /** Queues an event; `fields` runs once the SDK is ready (undefined values are left out). */
-  private track(type: string, fields: () => Fields): void {
+  private track(type: string, fields: () => Fields, urgent = false): void {
     const ts = this.now();
     this.whenReady(() => {
       if (this.optOut || this.disabled || this.disposed) return;
       const e = this.event(type, fields(), ts);
       this.releaseLaunch(e.url, ts);
       this.enqueue(e);
-    });
+    }, urgent);
   }
 
   /** Queues the pending install/update, with the first event's URL and never later than it (calls before ready). */
@@ -539,7 +588,7 @@ export class AdnekClient {
 
   private store(write: (s: Storage) => Promise<unknown>): void {
     const s = this.storage;
-    if (s) void persist(() => write(s), this.log);
+    if (s && !this.config.dryRun) void persist(() => write(s), this.log); // a dry run writes nothing
   }
 
   private readonly log = (m: string): void => {
@@ -557,8 +606,8 @@ function itemFields(i: AdnekItem, view: boolean): Fields | undefined {
   if (!view && q !== undefined && (!Number.isInteger(q) || q < 1 || q > maxQuantity)) {
     return warn(`item quantity must be 1-${maxQuantity}`);
   }
-  const name = i.name?.trim();
-  const category = i.category?.trim();
+  const name = String(i.name ?? '').trim();
+  const category = String(i.category ?? '').trim();
   return {
     sku,
     name: name ? clip(name, maxName) : undefined,
@@ -669,6 +718,16 @@ export function eventUrl(endpoint: string, dev: boolean): string | undefined {
 
 let current: AdnekClient | undefined;
 let warnedUninitialized = false;
+const runtime: Runtime = {}; // one per JS runtime: a Fast Refresh re-init keeps the launch's visitor and campaign
+
+/** Runs a public call; whatever it throws (odd arguments, a throwing getter) is logged, never thrown into the app. */
+function safely(f: () => void): void {
+  try {
+    f();
+  } catch (e) {
+    warn(`ignored a failed call: ${String(e)}`);
+  }
+}
 
 function client(): AdnekClient | undefined {
   if (!current && !warnedUninitialized) {
@@ -789,7 +848,7 @@ export const Adnek = {
     try {
       const previous = current;
       current = undefined;
-      void previous?.dispose();
+      const after = previous?.dispose(); // the new instance reads storage after this final write
       const url = eventUrl(config?.endpoint, isDev());
       if (!url) {
         console.error(
@@ -802,7 +861,12 @@ export const Adnek = {
         return Promise.resolve();
       }
       const fetch: Fetch = (u, init) => globalThis.fetch(u, init);
-      current = new AdnekClient(config, url, { storage: defaultStorage(), fetch });
+      current = new AdnekClient(config, url, {
+        storage: config.storage ?? defaultStorage(),
+        fetch,
+        after,
+        runtime,
+      });
       return current.ready;
     } catch (e) {
       console.error(`[adnek] init failed, tracking is off: ${String(e)}`);
@@ -815,57 +879,57 @@ export const Adnek = {
    * (`"Order History"` → `order-history`). The first screen after `trackDeepLink` carries its campaign.
    */
   trackScreen(name: string, options?: { path?: string }): void {
-    client()?.trackScreen(name, options);
+    safely(() => client()?.trackScreen(name, options));
   },
 
   /** A custom event: `name` 1–200 characters, an optional numeric `value` and up to 30 `props`. */
   trackEvent(name: string, options?: { value?: number; props?: Record<string, unknown> }): void {
-    client()?.trackEvent(name, options);
+    safely(() => client()?.trackEvent(name, options));
   },
 
   /** A manual goal conversion (goal type "manual" in adnek) with optional revenue in the site currency. */
   trackGoal(goalId: number, options?: { revenue?: number }): void {
-    client()?.trackGoal(goalId, options);
+    safely(() => client()?.trackGoal(goalId, options));
   },
 
   /** An in-app search; `count` = number of results (0 shows under "No results"). */
   trackSearch(keyword: string, options?: { category?: string; count?: number }): void {
-    client()?.trackSearch(keyword, options);
+    safely(() => client()?.trackSearch(keyword, options));
   },
 
   /** A link that leaves the app (absolute http(s) URL). */
   trackOutlink(url: string): void {
-    client()?.trackOutlink(url);
+    safely(() => client()?.trackOutlink(url));
   },
 
   /** A file download (absolute http(s) URL). */
   trackDownload(url: string): void {
-    client()?.trackDownload(url);
+    safely(() => client()?.trackDownload(url));
   },
 
   /** A content block was shown (`piece` e.g. the banner image, `target` e.g. the link). */
   trackContentImpression(name: string, options?: { piece?: string; target?: string }): void {
-    client()?.trackContentImpression(name, options);
+    safely(() => client()?.trackContentImpression(name, options));
   },
 
   /** A content block was tapped. */
   trackContentInteraction(name: string, options?: { piece?: string; target?: string }): void {
-    client()?.trackContentInteraction(name, options);
+    safely(() => client()?.trackContentInteraction(name, options));
   },
 
   /** A product detail view. */
   trackProductView(item: AdnekItem): void {
-    client()?.trackProductView(item);
+    safely(() => client()?.trackProductView(item));
   },
 
   /** The whole cart after a change (not the change), with its total. */
   trackCartUpdate(items: AdnekItem[], options: { total: number }): void {
-    client()?.trackCartUpdate(items, options);
+    safely(() => client()?.trackCartUpdate(items, options));
   },
 
   /** An order, once per `orderId`. */
   trackOrder(order: AdnekOrder): void {
-    client()?.trackOrder(order);
+    safely(() => client()?.trackOrder(order));
   },
 
   /**
@@ -874,7 +938,7 @@ export const Adnek = {
    * so the first screen and the install get the launch link's campaign.
    */
   trackDeepLink(url: DeepLink): void {
-    client()?.trackDeepLink(url);
+    safely(() => client()?.trackDeepLink(url));
   },
 
   /**
@@ -882,7 +946,7 @@ export const Adnek = {
    * addresses, IPv4 addresses and long digit runs removed. A fatal error is sent at once.
    */
   trackException(error: unknown, options?: { fatal?: boolean }): void {
-    client()?.trackException(error, options);
+    safely(() => client()?.trackException(error, options));
   },
 
   captureErrors,
@@ -892,17 +956,17 @@ export const Adnek = {
    * it and rewrites the stored queue at once: queued events lose the install id, the user id and the consent flag.
    */
   setConsent(granted: boolean): void {
-    client()?.setConsent(granted);
+    safely(() => client()?.setConsent(granted));
   },
 
   /** `true` stops tracking and deletes queued events; stored until called with `false`. */
   setOptOut(optOut: boolean): void {
-    client()?.setOptOut(optOut);
+    safely(() => client()?.setOptOut(optOut));
   },
 
   /** The signed-in user's id (at most 200 characters), `null` after sign-out. Sent only with consent. */
   setUserId(userId: string | null): void {
-    client()?.setUserId(userId);
+    safely(() => client()?.setUserId(userId));
   },
 
   /** Whether the user consented, once stored state is loaded. */

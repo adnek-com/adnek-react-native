@@ -1,3 +1,10 @@
+/** Key-value storage with AsyncStorage's interface (the methods the SDK uses). */
+export interface AdnekStorage {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  removeItem(key: string): Promise<void>;
+}
+
 /** Settings for `Adnek.init`. */
 export interface AdnekConfig {
   /**
@@ -25,6 +32,13 @@ export interface AdnekConfig {
    * stay stored).
    */
   dryRun?: boolean;
+  /**
+   * Where the queue, install id, opt-out and version marker are stored. Defaults to
+   * `@react-native-async-storage/async-storage`, which the SDK loads with `require` (Metro and Expo, also on the web).
+   * Pass a storage of your own for other bundlers (e.g. a `localStorage` adapter); without one, state is kept in memory
+   * for the launch only and an opt-out is not remembered.
+   */
+  storage?: AdnekStorage;
 }
 
 /** A product in an ecommerce event: the viewed product, a cart line or an order line. */

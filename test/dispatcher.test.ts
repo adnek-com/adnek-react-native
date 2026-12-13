@@ -114,6 +114,22 @@ describe('Dispatcher', () => {
     expect((u.d.blockedUntil as number) - u.clock.now()).toBe(2000);
   });
 
+  test('Retry-After waits at most a day (longer timers overflow)', async () => {
+    const t = setup(() => res(429, '', { 'Retry-After': '999999999' }));
+    await t.d.flush();
+    expect((t.d.blockedUntil as number) - t.clock.now()).toBe(86_400_000);
+  });
+
+  test('a fetch that never answers and ignores the abort signal times out and backs off', async () => {
+    vi.useFakeTimers();
+    const t = setup(() => new Promise<Response>(() => {}));
+    const running = t.d.flush();
+    await vi.advanceTimersByTimeAsync(Dispatcher.timeout);
+    await running;
+    expect(t.d.blockedUntil).toBeDefined();
+    expect(t.queue.length).toBe(3);
+  });
+
   test('dispose stops a send in flight: its answer touches neither queue nor backoff', async () => {
     let answer: (r: Response) => void = () => {};
     const t = setup(() => new Promise<Response>((r) => (answer = r)));

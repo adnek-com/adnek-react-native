@@ -36,6 +36,8 @@ export function loadOptional(name: OptionalName): unknown {
  * browser user agent carries.
  */
 export interface AppContext {
+  /** Running in Expo Go: its own app id, version and build are never used. */
+  expoGo?: boolean;
   appId: string;
   version: string;
   build: string;
@@ -55,9 +57,13 @@ export interface ContextOverrides {
   appBuild?: string;
 }
 
-type Fields = Partial<Omit<AppContext, 'screen' | 'lang'>>;
+type Fields = Partial<Omit<AppContext, 'screen' | 'lang' | 'expoGo'>>;
 
-const str = (v: unknown): string => (typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '');
+/** A trimmed string value; react-native-device-info's `'unknown'` (unsupported platform) counts as empty. */
+const str = (v: unknown): string => {
+  const s = typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+  return s.toLowerCase() === 'unknown' ? '' : s;
+};
 
 function fromExpo(load: LoadOptional): Fields {
   const app = load('expo-application') as Record<string, unknown> | undefined;
@@ -75,6 +81,7 @@ function fromExpo(load: LoadOptional): Fields {
 }
 
 function fromDeviceInfo(load: LoadOptional): Fields {
+  if (Platform.OS === 'web') return {}; // no web implementation: its getters answer 'unknown'
   const d = load('react-native-device-info') as Record<string, () => unknown> | undefined;
   if (!d) return {};
   const call = (f: string): string => {
@@ -156,10 +163,14 @@ export function loadContext(overrides: ContextOverrides = {}, load: LoadOptional
     return v;
   };
   const web = Platform.OS === 'web' ? str((globalThis as { location?: { host?: unknown } }).location?.host) : '';
+  // Expo Go reports its own id (host.exp.Exponent), version and build, never the app's: only the config counts there.
+  const expoGo = /^host\.exp\.exponent$/i.test(pick('appId'));
+  const native = (k: keyof Fields): string => (expoGo ? '' : pick(k));
   return {
-    appId: str(overrides.appId) || pick('appId') || web,
-    version: str(overrides.appVersion) || pick('version'),
-    build: str(overrides.appBuild) || pick('build'),
+    ...(expoGo ? { expoGo } : {}),
+    appId: str(overrides.appId) || native('appId') || web,
+    version: str(overrides.appVersion) || native('version'),
+    build: str(overrides.appBuild) || native('build'),
     platform: pick('platform'),
     os: pick('os'),
     osVersion: pick('osVersion'),

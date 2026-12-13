@@ -65,7 +65,13 @@ export function cleanProps(props?: Record<string, unknown> | null): Record<strin
   for (const [k, v] of Object.entries(props)) {
     if (n === maxProps) break;
     if (v === null || v === undefined || !propKey.test(k)) continue;
-    out[k] = clip(typeof v === 'object' ? JSON.stringify(v) : String(v), maxPropValue);
+    let s: string;
+    try {
+      s = typeof v === 'object' ? (JSON.stringify(v) ?? String(v)) : String(v);
+    } catch {
+      continue; // circular, BigInt inside, a throwing toJSON or toString: dropped like any invalid prop
+    }
+    out[k] = clip(s, maxPropValue);
     n++;
   }
   return n === 0 ? undefined : out;

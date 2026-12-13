@@ -1,11 +1,8 @@
 import { maxBatchBytes, maxBatchEvents, utf8Length } from './limits';
+import type { AdnekStorage } from './types';
 
 /** The part of AsyncStorage the SDK uses (the same in versions 1 to 3). */
-export interface Storage {
-  getItem(key: string): Promise<string | null>;
-  setItem(key: string, value: string): Promise<void>;
-  removeItem(key: string): Promise<void>;
-}
+export type Storage = AdnekStorage;
 
 export type Log = (message: string) => void;
 

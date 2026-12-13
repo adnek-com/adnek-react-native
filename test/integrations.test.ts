@@ -83,6 +83,33 @@ describe('app context', () => {
     });
   });
 
+  test("react-native-device-info's 'unknown' (unsupported platform) counts as empty; on the web it is not used", () => {
+    const unknown = (name: string) =>
+      name === 'react-native-device-info'
+        ? Object.fromEntries(
+            ['getBundleId', 'getVersion', 'getBuildNumber', 'getSystemName', 'getModel', 'getDeviceType'].map((f) => [
+              f,
+              () => 'unknown',
+            ]),
+          )
+        : undefined;
+    Platform.OS = 'macos';
+    expect(loadContext({}, unknown)).toMatchObject({ appId: '', version: '', build: '', os: 'macOS', device: '' });
+    Platform.OS = 'web';
+    const load = vi.fn(unknown);
+    loadContext({ appId: 'shop.example.com' }, load);
+    expect(load).not.toHaveBeenCalledWith('react-native-device-info');
+  });
+
+  test("Expo Go's own app id, version and build are never used", () => {
+    const c = loadContext({ appId: 'com.example.shop' }, (name) =>
+      name === 'expo-application'
+        ? { applicationId: 'host.exp.Exponent', nativeApplicationVersion: '2.32.0', nativeBuildVersion: '300' }
+        : undefined,
+    );
+    expect(c).toMatchObject({ expoGo: true, appId: 'com.example.shop', version: '', build: '' });
+  });
+
   test('on the web the page host is the default app id', () => {
     Platform.OS = 'web';
     const g = globalThis as { location?: unknown };

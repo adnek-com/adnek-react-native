@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- `storage` config option (AsyncStorage-compatible), for web bundlers other than Metro; web sends use
+  `keepalive`, so the send when a tab is hidden is not cut off.
+- react-native-device-info's `unknown` (web, macOS) no longer becomes the app id; on the web it is not used.
+- Expo Go: its own app id, version and build are never used; warns when `appId` or `appVersion` is missing.
+- Re-init (Fast Refresh): the new instance reads storage after the old one's final write and keeps the launch's
+  visitor id and campaign.
+- A fatal error is queued and written even while a launch link is awaited.
+- `dryRun` writes nothing to storage.
+- No call throws on odd arguments (circular props, non-string names); Retry-After waits at most 24 h; a fetch that
+  never answers times out; the same screen tracked twice within a second (React StrictMode) counts once.
+
 ## 0.1.0
 
 First release (wire protocol v1). Pure TypeScript: Expo Go, Expo dev builds, bare React Native and react-native-web.

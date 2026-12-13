@@ -7,6 +7,8 @@ export interface DispatcherOptions {
   fetch: Fetch;
   url: string;
   headers: Record<string, string>;
+  /** `fetch(…, { keepalive: true })`: in browsers a send started as the page is hidden survives it (body ≤ 64 KiB). */
+  keepalive?: boolean;
   log: Log;
   now?: () => number;
   random?: () => number;
@@ -114,7 +116,8 @@ export class Dispatcher {
     if (status === 429) {
       const raw = res?.retryAfter?.trim() ?? '';
       const secs = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-      this.block(Number.isFinite(secs) ? Math.max(secs, 1) * 1000 : this.backoff(), true);
+      // At most a day: longer timers overflow (setTimeout fires at once beyond 2^31 ms).
+      this.block(Number.isFinite(secs) ? Math.min(Math.max(secs, 1), 86_400) * 1000 : this.backoff(), true);
       return false;
     }
     this.block(this.backoff(), false);
@@ -144,20 +147,24 @@ export class Dispatcher {
 
   private async post(batch: string[]): Promise<Answer | undefined> {
     const controller = typeof AbortController === 'function' ? new AbortController() : undefined;
-    const timer = setTimeout(() => controller?.abort(), Dispatcher.timeout);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Raced as well as aborted: a fetch without abort support that never answers must not stop sending for good.
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        controller?.abort();
+        reject(new Error(`no answer within ${Dispatcher.timeout} ms`));
+      }, Dispatcher.timeout);
+    });
     try {
       // `sent`: the device clock at this attempt (fresh per attempt, never queued). The collector shifts each `ts` by
       // server time − sent, so a wrong device clock does not misdate or drop events. Queued events are JSON objects
       // written by the SDK ("{...}"), so the field is put in front without re-encoding.
       const sent = this.now();
       const body = `[${batch.map((e) => `{"sent":${sent},${e.slice(1)}`).join(',')}]`;
-      const res = await this.o.fetch(this.o.url, {
-        method: 'POST',
-        headers: this.o.headers,
-        body,
-        signal: controller?.signal,
-      });
-      const text = res.status === 400 ? await res.text().catch(() => '') : '';
+      const init: RequestInit = { method: 'POST', headers: this.o.headers, body, signal: controller?.signal };
+      if (this.o.keepalive) init.keepalive = true;
+      const res = await Promise.race([this.o.fetch(this.o.url, init), timeout]);
+      const text = res.status === 400 ? await Promise.race([res.text(), timeout]).catch(() => '') : '';
       this.o.log(`POST ${batch.length} event(s): ${res.status}`);
       return { status: res.status, body: text, retryAfter: res.headers?.get?.('retry-after') ?? null };
     } catch (e) {

@@ -40,6 +40,7 @@ export interface Request {
   headers: Record<string, string>;
   events: Record<string, unknown>[];
   raw: string;
+  keepalive?: boolean;
 }
 
 type Answer = Response | Error | Promise<Response>;
@@ -49,7 +50,13 @@ export function fakeFetch(answer: (req: Request, n: number) => Answer = () => re
   const requests: Request[] = [];
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const raw = String(init.body);
-    const req = { url, headers: init.headers as Record<string, string>, events: JSON.parse(raw), raw };
+    const req = {
+      url,
+      headers: init.headers as Record<string, string>,
+      events: JSON.parse(raw),
+      raw,
+      keepalive: init.keepalive,
+    };
     requests.push(req);
     const a = await answer(req, requests.length - 1);
     if (a instanceof Error) throw a;
