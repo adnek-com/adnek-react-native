@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+First release (wire protocol v1). Pure TypeScript: Expo Go, Expo dev builds, bare React Native and react-native-web.
+
+Hardened after review before the release:
 
 - `storage` config option (AsyncStorage-compatible), for web bundlers other than Metro; web sends use
   `keepalive`, so the send when a tab is hidden is not cut off.
@@ -13,9 +17,7 @@
 - No call throws on odd arguments (circular props, non-string names); Retry-After waits at most 24 h; a fetch that
   never answers times out; the same screen tracked twice within a second (React StrictMode) counts once.
 
-## 0.1.0
-
-First release (wire protocol v1). Pure TypeScript: Expo Go, Expo dev builds, bare React Native and react-native-web.
+Features:
 
 - Screen views (`trackScreen`, `useAdnekNavigation` for React Navigation, `useAdnekExpoRouter` for Expo Router),
   custom events, manual goals, in-app search, outlinks, downloads, content impressions and interactions.
