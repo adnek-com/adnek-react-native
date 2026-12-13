@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "adnek demo",
+    "slug": "adnek-demo",
+    "scheme": "adnekdemo",
+    "version": "1.0.0",
+    "ios": { "bundleIdentifier": "com.example.adnekdemo" },
+    "android": { "package": "com.example.adnekdemo" }
+  }
+}
