@@ -152,7 +152,10 @@ export class AdnekClient {
     this.launchVid = this.rt.vid;
     try {
       this.netSub = deps.netInfo?.addEventListener((s) => {
+        const wasOffline = this.network === 'offline';
         this.network = networkType(s);
+        // Back online: send the queue now, ignoring a running backoff; app_install/app_update keep waiting.
+        if (wasOffline && this.network !== 'offline') void this.dispatcher?.flush(true);
       });
     } catch {}
     this.ready = this.start().catch((e: unknown) => {

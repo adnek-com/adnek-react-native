@@ -330,6 +330,33 @@ describe('events', () => {
     expect(unsubscribe).toHaveBeenCalled();
   });
 
+  test('with NetInfo the queue is sent when the network returns, ignoring a backoff; the update keeps waiting', async () => {
+    let listener: ((s: { type?: string; isConnected?: boolean | null }) => void) | undefined;
+    const netInfo = {
+      addEventListener: (l: typeof listener) => {
+        listener = l;
+        return () => {};
+      },
+    };
+    const stored = JSON.stringify([JSON.stringify({ site: 7, type: 'event', name: 'old', ts: Date.now() })]);
+    const storage = new MemoryStorage({ 'adnek.queue': stored, 'adnek.version': '2.3.0' }); // app_update pending
+    const f = fakeFetch((_, n) => res(n === 0 ? 503 : 202));
+    const c = client({ storage, deps: { fetch: f.fetch, netInfo } });
+    await c.ready;
+    await tick();
+    expect(f.requests).toHaveLength(1); // the backlog failed: backing off for seconds
+    listener?.({ type: 'wifi', isConnected: true }); // not a return: it was not offline
+    listener?.({ type: 'none', isConnected: false });
+    await tick();
+    expect(f.requests).toHaveLength(1);
+    listener?.({ type: 'wifi', isConnected: true });
+    await tick();
+    expect(f.requests).toHaveLength(2);
+    expect(sent(f).map((e) => e.name ?? e.type)).toEqual(['old', 'old']);
+    await c.flush();
+    expect(sent(f).map((e) => e.type)).toEqual(['event', 'event', 'app_update']);
+  });
+
   test('a dimension goes with every later event until cleared; own props win', async () => {
     const f = fakeFetch();
     const c = client({ storage: new MemoryStorage({ 'adnek.version': '2.4.1' }), deps: { fetch: f.fetch } });

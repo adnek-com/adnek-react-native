@@ -2,6 +2,8 @@
 
 ## 0.1.1 (unreleased)
 
+- With `@react-native-community/netinfo` the queue is sent when the network comes back (like Android and iOS),
+  ignoring a running backoff; without it nothing changes.
 - `setDimension(key, value)`: a custom dimension added as a prop to every later event (`null` removes it).
 - `webViewUrl(url)`: the URL with the consented visitor id (`adnek_xd`), so a web page in a WebView continues the
   visitor.

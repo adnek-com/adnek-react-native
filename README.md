@@ -28,7 +28,7 @@ cd ios && pod install
 | `@react-native-async-storage/async-storage` (1.21 or later) | required: the event queue, install/update detection, consent and opt-out |
 | `expo-application` + `expo-device` | optional: app id, version, build, OS, device model and type |
 | `react-native-device-info` | optional, the same for bare apps without Expo modules |
-| `@react-native-community/netinfo` | optional: the network type (wifi, cellular, …) of every event; not sent without it |
+| `@react-native-community/netinfo` | optional: the network type (wifi, cellular, …) of every event, and a send as soon as the network returns |
 
 Without either optional pair the SDK reads OS, OS version, device type (and on Android the model) from React Native
 itself; then set `appId` and `appVersion` in the config, or the SDK warns and, without an app id, tracks nothing.
@@ -92,8 +92,8 @@ and does not apply the launch link's campaign twice.
 Events are queued on the device and sent in batches: every 30 seconds, as soon as 20 are waiting, and when the app
 goes to the background or comes back. Each request carries the device time at sending (`sent`), so adnek corrects
 event times of devices whose clock is wrong.
-Unlike the Android and iOS SDKs it does not send as soon as the network returns (not built yet); the next send
-picks the queue up.
+With `@react-native-community/netinfo` installed it also sends as soon as the network returns, ignoring a running
+backoff; without it the next send picks the queue up.
 
 ## Screens
 
