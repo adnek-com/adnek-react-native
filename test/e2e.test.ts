@@ -147,7 +147,7 @@ describe.skipIf(!base || !(site > 0))('end to end against adnek', () => {
     expect(events[0]?.url).toBe('app://com.example.shop/home?utm_source=newsletter&utm_medium=email&utm_campaign=xmas');
     expect(events[1]?.url).toBe(events[0]?.url);
     expect(net.answers[0]?.headers['user-agent']).toBe(
-      'adnek-react-native/0.1.0 (Android 15; Pixel 8) com.example.shop/1.2.0',
+      'adnek-react-native/0.1.1 (Android 15; Pixel 8) com.example.shop/1.2.0',
     );
     expect(events[10]?.props).toMatchObject({ message: 'payment failed for <email> card <num>' });
     expect(events.every((e) => e.consent === undefined && e.uid === undefined)).toBe(true);
@@ -252,7 +252,7 @@ describe.skipIf(!base || !(site > 0))('end to end against adnek', () => {
     await c.flush();
     expect(net.statuses()).toEqual([202]);
     expect(net.answers[0]?.headers['user-agent']).toBe(
-      'adnek-react-native/0.1.0 (iOS 18.1; iPhone 15 Pro) com.example.shop/1.3.0',
+      'adnek-react-native/0.1.1 (iOS 18.1; iPhone 15 Pro) com.example.shop/1.3.0',
     );
     await end(c);
   });
@@ -298,7 +298,7 @@ describe.skipIf(!base || !(site > 0))('end to end against adnek', () => {
       ]);
       expect(net.statuses().every((s) => s === 202)).toBe(true);
       expect(net.answers[0]?.headers['user-agent']).toBe(
-        'adnek-react-native/0.1.0 (Android 14; SM-S918B) com.example.shop/1.3.0',
+        'adnek-react-native/0.1.1 (Android 14; SM-S918B) com.example.shop/1.3.0',
       );
     } finally {
       await Adnek.init({ endpoint: '', siteId: 0 }); // disposes the client

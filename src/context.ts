@@ -2,7 +2,7 @@ import { Dimensions, Platform } from 'react-native';
 import { clip } from './limits';
 
 /** Version of this SDK (kept equal to package.json by a test). */
-export const sdkVersion = '0.1.0';
+export const sdkVersion = '0.1.1';
 
 declare const require: (id: string) => unknown;
 
@@ -218,7 +218,7 @@ export function appObject(c: AppContext): Record<string, string> {
 }
 
 /**
- * `adnek-react-native/0.1.0 (Android 15; Pixel 8) com.example.app/1.2.0`, printable ASCII only. Always has ` (`: the
+ * `adnek-react-native/0.1.1 (Android 15; Pixel 8) com.example.app/1.2.0`, printable ASCII only. Always has ` (`: the
  * collector's bot check reads only the part before it.
  */
 export function userAgent(c: AppContext): string {

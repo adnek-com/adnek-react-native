@@ -1,6 +1,6 @@
 {
   "name": "@adnek/react-native",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Privacy-first app analytics for React Native and Expo: screens, events, ecommerce and crash reports for adnek, cookieless by default.",
   "keywords": [
     "react-native",

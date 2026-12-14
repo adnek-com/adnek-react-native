@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.1 (unreleased)
+## 0.1.1 (2026-12-14)
 
 - With `@react-native-community/netinfo` the queue is sent when the network comes back (like Android and iOS),
   ignoring a running backoff; without it nothing changes.

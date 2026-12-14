@@ -128,8 +128,8 @@ describe('app context', () => {
 
   test('the user agent is printable ASCII and always has " ("; the app object drops empty values', () => {
     const c: AppContext = { ...ctx, device: 'Galaxy (5G) ☃', os: '', osVersion: '' };
-    expect(userAgent(c)).toBe('adnek-react-native/0.1.0 (Galaxy 5G) com.example.shop/2.4.1');
-    expect(userAgent({ ...c, device: '' })).toBe('adnek-react-native/0.1.0 (unknown) com.example.shop/2.4.1');
+    expect(userAgent(c)).toBe('adnek-react-native/0.1.1 (Galaxy 5G) com.example.shop/2.4.1');
+    expect(userAgent({ ...c, device: '' })).toBe('adnek-react-native/0.1.1 (unknown) com.example.shop/2.4.1');
     expect(appObject({ ...ctx, build: '', device: 'x'.repeat(100) })).toEqual({
       version: '2.4.1',
       platform: 'android',
@@ -137,7 +137,7 @@ describe('app context', () => {
       os_version: '15',
       device: 'x'.repeat(64),
       device_type: 'mobile',
-      sdk: 'react-native/0.1.0',
+      sdk: 'react-native/0.1.1',
     });
   });
 });

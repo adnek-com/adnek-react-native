@@ -8,8 +8,8 @@ builds, bare React Native (New Architecture) and react-native-web.
 ## Install
 
 The package will be published to npm as `@adnek/react-native` (the npm organisation is not created yet). Until then,
-install it from GitHub (`npm install github:adnek-com/adnek-react-native`, the same with yarn or pnpm). Once it is on
-npm:
+install it from GitHub (`npm install github:adnek-com/adnek-react-native#v0.1.1`, the same with yarn or pnpm).
+Once it is on npm:
 
 ```sh
 npx expo install @adnek/react-native @react-native-async-storage/async-storage expo-application expo-device
@@ -305,7 +305,7 @@ app; a failed write is logged and never breaks the app.
 App version and build, platform, OS and version, device model, device type (mobile, tablet, desktop, tv), logical
 screen size, locale, network type (wifi, cellular, ethernet, other or offline; only with
 `@react-native-community/netinfo`), SDK version, the client time (`ts`), a random event id (`eid`) and the visitor
-id described above. Natively the user agent is `adnek-react-native/0.1.0 (Android 15; Pixel 8) com.example.shop/2.4.1`; on the
+id described above. Natively the user agent is `adnek-react-native/0.1.1 (Android 15; Pixel 8) com.example.shop/2.4.1`; on the
 web it is the browser's own (browsers do not let scripts set it). The server sees the IP address as with any request
 and anonymises it.
 
