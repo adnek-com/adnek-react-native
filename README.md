@@ -32,6 +32,8 @@ cd ios && pod install
 
 Without either optional pair the SDK reads OS, OS version, device type (and on Android the model) from React Native
 itself; then set `appId` and `appVersion` in the config, or the SDK warns and, without an app id, tracks nothing.
+(`appVersion`, `appBuild` and `storage` exist only in this SDK: the native SDKs always read the app version, and
+`storage` serves web bundlers other than Metro.)
 Requires React Native 0.74 or later (Expo SDK 51 or later); promise rejections are captured on Hermes, the default
 engine.
 
@@ -90,6 +92,8 @@ and does not apply the launch link's campaign twice.
 Events are queued on the device and sent in batches: every 30 seconds, as soon as 20 are waiting, and when the app
 goes to the background or comes back. Each request carries the device time at sending (`sent`), so adnek corrects
 event times of devices whose clock is wrong.
+Unlike the Android and iOS SDKs it does not send as soon as the network returns (not built yet); the next send
+picks the queue up.
 
 ## Screens
 
