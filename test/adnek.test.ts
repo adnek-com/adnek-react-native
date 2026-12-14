@@ -300,6 +300,36 @@ describe('events', () => {
     expect(g.requests).toHaveLength(1);
   });
 
+  test('with NetInfo every event carries the network type of its time', async () => {
+    let listener: ((s: { type?: string; isConnected?: boolean | null }) => void) | undefined;
+    const unsubscribe = vi.fn();
+    const netInfo = {
+      addEventListener: (l: typeof listener) => {
+        listener = l;
+        return unsubscribe;
+      },
+    };
+    const f = fakeFetch();
+    const c = client({ storage: new MemoryStorage({ 'adnek.version': '2.4.1' }), deps: { fetch: f.fetch, netInfo } });
+    await c.ready;
+    c.trackEvent('unknown');
+    listener?.({ type: 'wifi', isConnected: true });
+    c.trackEvent('wifi');
+    listener?.({ type: 'cellular', isConnected: false });
+    c.trackEvent('offline');
+    listener?.({ type: 'vpn', isConnected: true });
+    c.trackEvent('vpn');
+    await c.flush();
+    expect(sent(f).map((e) => (e.app as Record<string, string>).network_type)).toEqual([
+      undefined,
+      'wifi',
+      'offline',
+      'other',
+    ]);
+    await c.dispose();
+    expect(unsubscribe).toHaveBeenCalled();
+  });
+
   test('a dimension goes with every later event until cleared; own props win', async () => {
     const f = fakeFetch();
     const c = client({ storage: new MemoryStorage({ 'adnek.version': '2.4.1' }), deps: { fetch: f.fetch } });

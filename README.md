@@ -28,6 +28,7 @@ cd ios && pod install
 | `@react-native-async-storage/async-storage` (1.21 or later) | required: the event queue, install/update detection, consent and opt-out |
 | `expo-application` + `expo-device` | optional: app id, version, build, OS, device model and type |
 | `react-native-device-info` | optional, the same for bare apps without Expo modules |
+| `@react-native-community/netinfo` | optional: the network type (wifi, cellular, …) of every event; not sent without it |
 
 Without either optional pair the SDK reads OS, OS version, device type (and on Android the model) from React Native
 itself; then set `appId` and `appVersion` in the config, or the SDK warns and, without an app id, tracks nothing.
@@ -298,8 +299,9 @@ app; a failed write is logged and never breaks the app.
 ### What is sent with every event
 
 App version and build, platform, OS and version, device model, device type (mobile, tablet, desktop, tv), logical
-screen size, locale, SDK version, the client time (`ts`), a random event id (`eid`) and the visitor id described
-above. Natively the user agent is `adnek-react-native/0.1.0 (Android 15; Pixel 8) com.example.shop/2.4.1`; on the
+screen size, locale, network type (wifi, cellular, ethernet, other or offline; only with
+`@react-native-community/netinfo`), SDK version, the client time (`ts`), a random event id (`eid`) and the visitor
+id described above. Natively the user agent is `adnek-react-native/0.1.0 (Android 15; Pixel 8) com.example.shop/2.4.1`; on the
 web it is the browser's own (browsers do not let scripts set it). The server sees the IP address as with any request
 and anonymises it.
 

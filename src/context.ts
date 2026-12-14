@@ -6,7 +6,7 @@ export const sdkVersion = '0.1.0';
 
 declare const require: (id: string) => unknown;
 
-type OptionalName = 'expo-application' | 'expo-device' | 'react-native-device-info';
+type OptionalName = 'expo-application' | 'expo-device' | 'react-native-device-info' | 'netinfo';
 export type LoadOptional = (name: OptionalName) => unknown;
 
 /**
@@ -23,12 +23,31 @@ export function loadOptional(name: OptionalName): unknown {
     try {
       return require('expo-device');
     } catch {}
+  } else if (name === 'netinfo') {
+    try {
+      return (require('@react-native-community/netinfo') as { default?: unknown }).default;
+    } catch {}
   } else {
     try {
       return (require('react-native-device-info') as { default?: unknown }).default;
     } catch {}
   }
   return undefined;
+}
+
+/** What the SDK uses of `@react-native-community/netinfo`. */
+export interface NetInfoLike {
+  addEventListener(listener: (state: { type?: string; isConnected?: boolean | null }) => void): () => void;
+}
+
+/**
+ * The wire value of a NetInfo state: `wifi`, `cellular`, `ethernet`, `other` (bluetooth, VPN, …) or `offline`; ""
+ * while unknown.
+ */
+export function networkType(s: { type?: string; isConnected?: boolean | null }): string {
+  if (s.type === 'none' || s.isConnected === false) return 'offline';
+  if (s.type === 'wifi' || s.type === 'cellular' || s.type === 'ethernet') return s.type;
+  return !s.type || s.type === 'unknown' ? '' : 'other';
 }
 
 /**

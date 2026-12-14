@@ -1,5 +1,13 @@
 import { AppState, type NativeEventSubscription, Platform } from 'react-native';
-import { type AppContext, appObject, loadContext, userAgent } from './context';
+import {
+  type AppContext,
+  appObject,
+  loadContext,
+  loadOptional,
+  type NetInfoLike,
+  networkType,
+  userAgent,
+} from './context';
 import { Dispatcher, type Fetch } from './dispatcher';
 import {
   cleanProps,
@@ -66,6 +74,8 @@ export interface Deps {
   storageWait?: number;
   /** Settles once the previous instance's final queue write is done (re-init); storage is read after it. */
   after?: Promise<unknown>;
+  /** @react-native-community/netinfo, if installed: the network type of every event. */
+  netInfo?: NetInfoLike;
   /** State shared by all instances of this JS runtime (Fast Refresh re-inits); a fresh one by default. */
   runtime?: Runtime;
 }
@@ -101,6 +111,8 @@ export class AdnekClient {
   private dispatcher: Dispatcher | undefined;
   private timer: ReturnType<typeof setInterval> | undefined;
   private appStateSub: NativeEventSubscription | undefined;
+  private netSub: (() => void) | undefined;
+  private network = ''; // app.network_type, from NetInfo
 
   private isReady = false;
   private disabled = false;
@@ -138,6 +150,11 @@ export class AdnekClient {
     this.rt = deps.runtime ?? {};
     this.rt.vid ??= randomHex(deps.random);
     this.launchVid = this.rt.vid;
+    try {
+      this.netSub = deps.netInfo?.addEventListener((s) => {
+        this.network = networkType(s);
+      });
+    } catch {}
     this.ready = this.start().catch((e: unknown) => {
       this.disabled = true;
       this.isReady = true;
@@ -244,6 +261,7 @@ export class AdnekClient {
   /** Stops timers and listeners. Queued events stay stored and are sent after the next init. */
   dispose(): Promise<void> {
     this.disposed = true;
+    this.netSub?.();
     if (!this.dispatcher) return Promise.resolve();
     this.releaseLaunch();
     clearInterval(this.timer);
@@ -588,7 +606,7 @@ export class AdnekClient {
       vid: this.visitorId,
       consent: consent || undefined,
       uid: consent ? this.userId : undefined,
-      app: appObject(ctx),
+      app: this.network ? { ...appObject(ctx), network_type: this.network } : appObject(ctx),
       screen: ctx.screen || undefined,
       lang: ctx.lang || undefined,
     };
@@ -896,6 +914,7 @@ export const Adnek = {
         fetch,
         after,
         runtime,
+        netInfo: loadOptional('netinfo') as NetInfoLike | undefined,
       });
       return current.ready;
     } catch (e) {
