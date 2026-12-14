@@ -5,13 +5,16 @@ import {
   cleanProps,
   clip,
   clipBytes,
+  crossDomainUrl,
   finite,
   isCurrency,
   isHttpUrl,
   isMoney,
+  isPropKey,
   maxItems,
   maxName,
   maxOrderId,
+  maxProps,
   maxPropValue,
   maxQuantity,
   maxSku,
@@ -109,6 +112,7 @@ export class AdnekClient {
   private optOut = false;
   private installId: string | undefined; // set = consent given
   private userId: string | undefined;
+  private readonly dimensions = new Map<string, string>(); // props added to every event (setDimension)
   private screenUrl = '';
   private lastScreen: { key: string; ts: number } | undefined;
   private readonly rt: Runtime;
@@ -295,6 +299,24 @@ export class AdnekClient {
     this.whenReady(() => {
       this.userId = id ? clip(id, maxUserId) : undefined;
     });
+  }
+
+  setDimension(key: string, value: string | null | undefined): void {
+    if (!isPropKey(key)) {
+      warn('setDimension needs a key of 1-64 letters, digits, _ . or -');
+      return;
+    }
+    const v = typeof value === 'string' ? value.trim() : '';
+    this.whenReady(() => {
+      if (v) this.dimensions.set(key, clip(v, maxPropValue));
+      else this.dimensions.delete(key);
+    });
+  }
+
+  /** `url` with the install id as `adnek_xd` (consent only, see `Adnek.webViewUrl`). */
+  webViewUrl(url: string): string {
+    const id = this.isReady && !this.optOut ? this.installId : undefined;
+    return crossDomainUrl(url, id, this.now());
   }
 
   // --- tracking ---
@@ -548,11 +570,19 @@ export class AdnekClient {
   private event(type: string, fields: Fields, ts: number): Fields {
     const ctx = this.ctx as AppContext;
     const consent = this.installId !== undefined;
+    let props = fields.props as Record<string, unknown> | undefined;
+    if (this.dimensions.size) {
+      props = { ...props }; // an event's own props win
+      for (const [k, v] of this.dimensions) {
+        if (Object.keys(props).length < maxProps && !Object.hasOwn(props, k)) props[k] = v;
+      }
+    }
     return {
       site: this.config.siteId,
       type,
       url: this.screenUrl,
       ...fields,
+      props,
       ts,
       eid: uuid4(this.deps.random), // kept with the queued event: every retry sends the same id
       vid: this.visitorId,
@@ -967,6 +997,31 @@ export const Adnek = {
   /** The signed-in user's id (at most 200 characters), `null` after sign-out. Sent only with consent. */
   setUserId(userId: string | null): void {
     safely(() => client()?.setUserId(userId));
+  },
+
+  /**
+   * A custom dimension: every event queued after this call carries the prop `key` = `value` (at most 256 characters)
+   * until it is set again, or removed with `null`. Name the key in adnek under Settings › Custom dimensions: scope
+   * *action* reports each event's value, scope *visit* the visit's first value. `key`: `[A-Za-z0-9_.-]{1,64}`. Held
+   * in memory only; an event's own props win over a dimension with the same key, and an event carries at most 30.
+   */
+  setDimension(key: string, value: string | null): void {
+    safely(() => client()?.setDimension(key, value));
+  },
+
+  /**
+   * `url` for a web page in a WebView, with the app's visitor id in the parameter `adnek_xd`, so the page's adnek
+   * tracker continues this visitor (the web tracker's cross-domain hand-off). Only with `setConsent(true)`: otherwise,
+   * after `setOptOut(true)`, before `init`'s promise resolved or for a URL that is not http(s), `url` comes back
+   * without the parameter. The id is valid for 2 minutes, so call this right before loading the page; the page needs
+   * `data-cross-domain` and the visitor's consent there too.
+   */
+  webViewUrl(url: string): string {
+    try {
+      return client()?.webViewUrl(url) ?? url;
+    } catch {
+      return url;
+    }
   },
 
   /** Whether the user consented, once stored state is loaded. */

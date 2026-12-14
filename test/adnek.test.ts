@@ -299,9 +299,41 @@ describe('events', () => {
     expect(s2.queue().map((e) => e.name)).toEqual(['bg']);
     expect(g.requests).toHaveLength(1);
   });
+
+  test('a dimension goes with every later event until cleared; own props win', async () => {
+    const f = fakeFetch();
+    const c = client({ storage: new MemoryStorage({ 'adnek.version': '2.4.1' }), deps: { fetch: f.fetch } });
+    c.setDimension('plan', ' pro ');
+    c.setDimension('bad key', 'x');
+    c.trackScreen('Home');
+    c.trackEvent('signup', { props: { plan: 'trial' } });
+    c.trackEvent('many', { props: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`k${i}`, i])) });
+    c.setDimension('plan', null);
+    c.trackEvent('after');
+    await c.flush();
+    const [home, signup, many, after] = sent(f);
+    expect(home?.props).toEqual({ plan: 'pro' });
+    expect(signup?.props).toEqual({ plan: 'trial' });
+    expect(many?.props).not.toHaveProperty('plan'); // at most 30 props
+    expect(after?.props).toBeUndefined();
+  });
 });
 
 describe('visitors, consent and opt-out', () => {
+  test('webViewUrl carries the consented id only', async () => {
+    const c0 = clock();
+    const c = client({ deps: { now: c0.now } });
+    await c.ready;
+    const page = 'https://shop.example/a?x=a%20b&adnek_xd=old#top';
+    expect(c.webViewUrl(page)).toBe('https://shop.example/a?x=a%20b#top');
+    c.setConsent(true);
+    const seconds = Math.floor(c0.now() / 1000).toString(36);
+    expect(c.webViewUrl(page)).toBe(`https://shop.example/a?x=a%20b&adnek_xd=${c.visitorId}.${seconds}#top`);
+    expect(c.webViewUrl('mailto:a@example.com')).toBe('mailto:a@example.com');
+    c.setOptOut(true);
+    expect(c.webViewUrl('https://shop.example/')).toBe('https://shop.example/');
+  });
+
   test('cookieless by default: per-launch vid in memory, nothing identifying stored', async () => {
     const storage = new MemoryStorage();
     const c = client({ storage });

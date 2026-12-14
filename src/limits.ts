@@ -120,3 +120,28 @@ export const isCurrency = (s: string): boolean => /^[A-Z]{3}$/.test(s);
 /** A finite number (JSON.stringify writes NaN and Infinity as null), else undefined. */
 export const finite = (v: number | undefined | null): number | undefined =>
   typeof v === 'number' && Number.isFinite(v) ? v : undefined;
+
+/** Whether `key` is a valid prop key (`[A-Za-z0-9_.-]{1,64}`). */
+export const isPropKey = (key: unknown): key is string => typeof key === 'string' && propKey.test(key);
+
+/**
+ * `url` without an `adnek_xd` query parameter and, with `vid`, with `adnek_xd=<vid>.<unix seconds in base 36>`: the
+ * web tracker's cross-domain hand-off, which it accepts for 2 minutes. A URL that is not http(s) comes back as is.
+ * Parsed by hand: React Native's URL polyfill does not implement `searchParams`.
+ */
+export function crossDomainUrl(url: string, vid: string | undefined, nowMs: number): string {
+  if (!/^https?:/i.test(url)) return url;
+  const hash = url.indexOf('#');
+  const base = hash < 0 ? url : url.slice(0, hash);
+  const fragment = hash < 0 ? '' : url.slice(hash);
+  const q = base.indexOf('?');
+  const params =
+    q < 0
+      ? []
+      : base
+          .slice(q + 1)
+          .split('&')
+          .filter((p) => p && p.split('=')[0] !== 'adnek_xd');
+  if (vid) params.push(`adnek_xd=${vid}.${Math.floor(nowMs / 1000).toString(36)}`);
+  return (q < 0 ? base : base.slice(0, q)) + (params.length ? `?${params.join('&')}` : '') + fragment;
+}
